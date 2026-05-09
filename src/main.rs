@@ -363,11 +363,11 @@ impl KeyTrailApp {
         });
     }
 
-    fn newest_overlapped_row_for(&self, press_order: u64, press_time: Instant, now: Instant) -> Option<u64> {
+    fn newest_overlapped_row_for(&self, _press_order: u64, press_time: Instant, now: Instant) -> Option<u64> {
         let visible = self.visible_history(now);
         visible
             .iter()
-            .filter(|h| h.press_order > press_order && h.release_time >= press_time)
+            .filter(|h| h.release_time >= press_time)
             .max_by_key(|h| h.row_id)
             .map(|h| h.row_id)
     }
@@ -413,39 +413,58 @@ impl KeyTrailApp {
         let row_ids = self.visible_row_ids_newest_first(&visible);
         let row_index: HashMap<u64, usize> = row_ids.iter().enumerate().map(|(i, row_id)| (*row_id, i)).collect();
 
+        let mut row_time: HashMap<u64, Instant> = HashMap::new();
+        for h in &visible {
+            row_time
+                .entry(h.row_id)
+                .and_modify(|t| {
+                    if h.release_time < *t {
+                        *t = h.release_time;
+                    }
+                })
+                .or_insert(h.release_time);
+        }
+
         let mut rows: BTreeMap<usize, Vec<RowItem>> = BTreeMap::new();
         for h in &visible {
-            if let Some(&ri) = row_index.get(&h.row_id) {
-                rows.entry(ri).or_default().push(RowItem {
-                    id: h.id,
-                    label: h.label.clone(),
-                    press_order: h.press_order,
-                    width: key_width(&h.label, style),
-                    is_active_span: false,
-                    history_event: Some(h.event_id),
-                });
+            for (&row_id, &ri) in &row_index {
+                let Some(&rt) = row_time.get(&row_id) else { continue; };
+
+                // A history key appears on every visible row that happened while it was held.
+                if rt >= h.press_time && rt <= h.release_time {
+                    rows.entry(ri).or_default().push(RowItem {
+                        id: h.id,
+                        label: h.label.clone(),
+                        press_order: h.press_order,
+                        width: key_width(&h.label, style),
+                        is_active_span: false,
+                        history_event: Some(h.event_id),
+                    });
+                }
             }
         }
 
-        // Active keys stretch into rows that contain key releases pressed after the active key.
+        // Active keys stretch into every visible row that happened while the key has been held.
         let mut active_top_row: HashMap<KeyId, Option<usize>> = HashMap::new();
         for active in &self.active {
             let mut top: Option<usize> = None;
-            for h in &visible {
-                if h.press_order > active.press_order && h.release_time >= active.press_time {
-                    if let Some(&ri) = row_index.get(&h.row_id) {
-                        top = Some(top.map_or(ri, |old| old.max(ri)));
-                        rows.entry(ri).or_default().push(RowItem {
-                            id: active.id,
-                            label: active.label.clone(),
-                            press_order: active.press_order,
-                            width: key_width(&active.label, style),
-                            is_active_span: true,
-                            history_event: None,
-                        });
-                    }
+
+            for (&row_id, &ri) in &row_index {
+                let Some(&rt) = row_time.get(&row_id) else { continue; };
+
+                if rt >= active.press_time {
+                    top = Some(top.map_or(ri, |old| old.max(ri)));
+                    rows.entry(ri).or_default().push(RowItem {
+                        id: active.id,
+                        label: active.label.clone(),
+                        press_order: active.press_order,
+                        width: key_width(&active.label, style),
+                        is_active_span: true,
+                        history_event: None,
+                    });
                 }
             }
+
             active_top_row.insert(active.id, top);
         }
 
@@ -487,17 +506,49 @@ impl KeyTrailApp {
 
         let mut paint: Vec<RectToPaint> = Vec::new();
 
-        // History rectangles are one-row high. Anchored ghost events share rows with the event that stretched them.
-        for h in visible {
-            let Some(&ri) = row_index.get(&h.row_id) else { continue; };
-            let x = row_positions.get(&(ri, h.id, Some(h.event_id))).copied().unwrap_or(right_edge - key_width(&h.label, style));
-            let y = row_y(bottom_y, ri, style);
+        // History rectangles are spans across all visible rows that occurred while the key was held.
+        // As older rows fade out, the span becomes shorter from the top.
+        // The key itself fades according to its own release time.
+        for h in &visible {
+            let mut spanned_rows: Vec<usize> = Vec::new();
+            let mut x_candidates: Vec<f32> = Vec::new();
+
+            for (&row_id, &ri) in &row_index {
+                let Some(&rt) = row_time.get(&row_id) else { continue; };
+
+                if rt >= h.press_time && rt <= h.release_time {
+                    spanned_rows.push(ri);
+
+                    if let Some(&x) = row_positions.get(&(ri, h.id, Some(h.event_id))) {
+                        x_candidates.push(x);
+                    }
+                }
+            }
+
+            if spanned_rows.is_empty() {
+                continue;
+            }
+
+            let top_ri = *spanned_rows.iter().max().unwrap();
+            let bottom_ri = *spanned_rows.iter().min().unwrap();
+
             let w = key_width(&h.label, style);
+            let x = x_candidates
+                .into_iter()
+                .reduce(f32::min)
+                .unwrap_or(right_edge - w);
+
+            let top_y = row_y(bottom_y, top_ri, style);
+            let bottom = row_y(bottom_y, bottom_ri, style) + style.key_height;
+
             let alpha = self.alpha_for_history(h, now);
-            let rect = Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, style.key_height));
+            let rect = Rect::from_min_max(egui::pos2(x, top_y), egui::pos2(x + w, bottom));
+
+            let label_y = row_y(bottom_y, bottom_ri, style) + style.key_height / 2.0;
+
             paint.push(RectToPaint {
                 rect,
-                label_pos: rect.center(),
+                label_pos: egui::pos2(x + w / 2.0, label_y),
                 label: h.label.clone(),
                 fill: rgba_scaled(style.history_fill, alpha),
                 border: rgba_scaled(style.history_border, alpha),
