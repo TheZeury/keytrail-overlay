@@ -1,0 +1,62 @@
+[input]
+mode = "vk"                # "vk" or "scan"
+ignore_injected = true
+show_mouse_buttons = true
+
+[window]
+x = 1450
+y = 250
+width = 420
+height = 720
+transparent = true
+always_on_top = true
+mouse_passthrough = false
+
+[style]
+key_height = 44.0
+corner_radius = 12
+font_size = 23.0
+vertical_gap = 8.0
+horizontal_gap = 8.0
+text_margin_x = 15.0
+right_padding = 18.0
+bottom_padding = 18.0
+stroke_width_history = 2.0
+stroke_width_holding = 4.0
+max_history_rows = 18
+solid_ms = 350
+fade_ms = 1300
+
+# RGBA, 0-255.
+history_fill = [20, 22, 28, 150]
+history_border = [235, 235, 235, 120]
+history_text = [255, 255, 255, 220]
+holding_fill = [28, 30, 38, 210]
+holding_border = [255, 255, 255, 255]
+holding_text = [255, 255, 255, 255]
+
+[vk_names]
+"0x01" = "LMB"
+"0x02" = "RMB"
+"0x04" = "MMB"
+"0x05" = "M4"
+"0x06" = "M5"
+"0x20" = "␠"
+"0x25" = "←"
+"0x26" = "↑"
+"0x27" = "→"
+"0x28" = "↓"
+"0xA0" = "L⇧"
+"0xA1" = "R⇧"
+"0xA2" = "LCtrl"
+"0xA3" = "RCtrl"
+"0xA4" = "LAlt"
+"0xA5" = "RAlt"
+
+[scan_names]
+# Examples for a US QWERTY-ish keyboard. Scan-code mode is better for layout-independent display.
+"0x11" = "W"
+"0x1E" = "A"
+"0x1F" = "S"
+"0x20" = "D"
+"0x39" = "␠"
